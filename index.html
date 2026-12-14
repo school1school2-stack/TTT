@@ -448,13 +448,40 @@
         }
         let questions;
         try {
-            questions = JSON.parse(raw);
+            // يقبل JSON مباشرة، كما يقبل الصيغة المعتادة: const rawQuizData = [...];
+            let cleanRaw = raw
+                .replace(/^\s*(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*/, '')
+                .replace(/;\s*$/, '')
+                .trim();
+            questions = JSON.parse(cleanRaw);
             if (!Array.isArray(questions) && questions && Array.isArray(questions.questions)) {
                 questions = questions.questions;
             }
+            // تحويل تنسيق المستخدم تلقائياً: opts كمصفوفة، وans كنص الإجابة.
+            if (Array.isArray(questions)) {
+                questions = questions.map(q => {
+                    if (!q || typeof q !== 'object') return q;
+                    let options = q.options;
+                    if (!options && Array.isArray(q.opts)) {
+                        const letters = ['A', 'B', 'C', 'D'];
+                        options = {};
+                        q.opts.forEach((value, index) => {
+                            if (index < 4) options[letters[index]] = String(value);
+                        });
+                    }
+                    let answer = q.ans;
+                    if (options && !['A', 'B', 'C', 'D'].includes(String(answer).toUpperCase())) {
+                        const found = Object.entries(options).find(([, value]) =>
+                            String(value).trim() === String(answer).trim()
+                        );
+                        if (found) answer = found[0];
+                    }
+                    return { q: q.q, options: options, ans: answer };
+                });
+            }
         } catch (e) {
             status.style.color = '#b91c1c';
-            status.textContent = 'صيغة JSON غير صحيحة. راجع الأقواس والفواصل وعلامات الاقتباس.';
+            status.textContent = 'تعذر قراءة المصفوفة. تأكد من الأقواس والفواصل وعلامات الاقتباس، وأنها تبدأ بـ const rawQuizData = أو بـ [.';
             return;
         }
         if (!Array.isArray(questions) || questions.length !== 20) {
@@ -472,7 +499,7 @@
         });
         if (!valid) {
             status.style.color = '#b91c1c';
-            status.textContent = 'تأكد أن كل سؤال يحتوي q وoptions (A وB وC وD) وans صحيحاً.';
+            status.textContent = 'تعذر قبول أحد الأسئلة: يلزم q، وخياران A/B أو أربعة A/B/C/D، وأن تطابق ans نص أحد الخيارات أو يكون حرفه.';
             return;
         }
 
