@@ -120,6 +120,26 @@
         </select>
     </div>
 
+    <!-- إدارة النماذج الجديدة وحفظها -->
+    <div class="form-group" style="background:#fff7ed;padding:15px;border-radius:12px;border:1px solid #fdba74;">
+        <label style="color:#9a3412;font-size:1rem;">🧩 إضافة نموذج جديد وحفظه للاستخدام لاحقاً</label>
+        <input type="text" id="newModelName" placeholder="اسم النموذج، مثال: اختبار الفترة الثالثة - نموذج ز"
+               style="width:100%;padding:11px;border:1px solid #fdba74;border-radius:8px;box-sizing:border-box;margin:7px 0;">
+        <textarea id="newModelJson" rows="7" dir="ltr"
+          placeholder='ألصق مصفوفة JSON هنا: [{"q":"السؤال؟","options":{"A":"أ","B":"ب","C":"ج","D":"د"},"ans":"A"}, ...]'
+          style="width:100%;padding:11px;border:1px solid #fdba74;border-radius:8px;box-sizing:border-box;font-family:monospace;font-size:13px;"></textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <button type="button" class="submit-btn" style="flex:1;background:#c2410c;" onclick="saveNewModel()">💾 حفظ النموذج وإضافته للقائمة</button>
+            <button type="button" class="clear-btn" style="background:#64748b;" onclick="document.getElementById('newModelJson').value='';document.getElementById('newModelName').value='';">مسح الحقول</button>
+            <button type="button" class="clear-btn" style="background:#b91c1c;" onclick="deleteCurrentCustomModel()">🗑️ حذف النموذج المحفوظ المحدد</button>
+        </div>
+        <p style="font-size:.8rem;color:#7c2d12;margin-bottom:0;line-height:1.7;">
+          يجب أن تتكون المصفوفة من 20 سؤالاً. لكل سؤال: q نص السؤال، وoptions الخيارات A/B/C/D، وans مفتاح الإجابة الصحيح (A أو B أو C أو D).
+          تحفظ النماذج في هذا المتصفح والجهاز، وتبقى بعد إغلاق الصفحة.
+        </p>
+        <div id="modelSaveStatus" style="font-size:.85rem;font-weight:bold;margin-top:8px;"></div>
+    </div>
+
     <!-- 2. اختيار اسم الطالب في المقدمة -->
     <div class="form-group" style="background: #e0f2fe; padding: 15px; border-radius: 12px; border: 1px solid #bae6fd;">
         <label style="color: #0369a1; font-size: 1rem; margin-bottom: 8px;">2️⃣ ابحث عن اسم الطالب (بأي جزء من الاسم: الأول، الأب، أو العائلة):</label>
@@ -369,7 +389,139 @@
         }
     };
 
+    // النماذج الإضافية تحفظ محلياً في المتصفح، ولا تمس النماذج الستة الأصلية.
+    const CUSTOM_MODELS_STORAGE_KEY = 'alkfaeat_custom_models_v1';
+    let customModelKeys = [];
+
+    function loadCustomModels() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(CUSTOM_MODELS_STORAGE_KEY) || '{}');
+            Object.keys(saved).forEach(key => {
+                if (saved[key] && Array.isArray(saved[key].questions)) {
+                    modelsData[key] = saved[key];
+                    customModelKeys.push(key);
+                }
+            });
+        } catch (e) {
+            console.warn('تعذر تحميل النماذج المحفوظة محلياً:', e);
+        }
+        refreshModelSelectors();
+    }
+
+    function refreshModelSelectors() {
+        const selector = document.getElementById('modelSelector');
+        if (!selector) return;
+        const previous = selector.value || currentModelKey;
+        selector.innerHTML = '';
+        Object.keys(modelsData).forEach(key => {
+            const option = document.createElement('option');
+            option.value = key;
+            option.textContent = modelsData[key].name;
+            selector.appendChild(option);
+        });
+        if (modelsData[previous]) selector.value = previous;
+        else selector.value = Object.keys(modelsData)[0];
+        currentModelKey = selector.value;
+
+        const studentSelector = document.getElementById('studentSavedModelsSelector');
+        if (studentSelector) {
+            const selected = studentSelector.value;
+            studentSelector.innerHTML = '';
+            Object.keys(modelsData).forEach(key => {
+                const option = document.createElement('option');
+                option.value = key;
+                option.textContent = modelsData[key].name;
+                studentSelector.appendChild(option);
+            });
+            if (modelsData[selected]) studentSelector.value = selected;
+        }
+    }
+
+    function saveNewModel() {
+        const name = document.getElementById('newModelName').value.trim();
+        const raw = document.getElementById('newModelJson').value.trim();
+        const status = document.getElementById('modelSaveStatus');
+        if (!name || !raw) {
+            status.style.color = '#b91c1c';
+            status.textContent = 'أدخل اسم النموذج ثم ألصق مصفوفة الأسئلة.';
+            return;
+        }
+        let questions;
+        try {
+            questions = JSON.parse(raw);
+            if (!Array.isArray(questions) && questions && Array.isArray(questions.questions)) {
+                questions = questions.questions;
+            }
+        } catch (e) {
+            status.style.color = '#b91c1c';
+            status.textContent = 'صيغة JSON غير صحيحة. راجع الأقواس والفواصل وعلامات الاقتباس.';
+            return;
+        }
+        if (!Array.isArray(questions) || questions.length !== 20) {
+            status.style.color = '#b91c1c';
+            status.textContent = `المصفوفة يجب أن تحتوي على 20 سؤالاً بالضبط. العدد الحالي: ${Array.isArray(questions) ? questions.length : 0}.`;
+            return;
+        }
+        const valid = questions.every(q =>
+            q && typeof q.q === 'string' && q.options &&
+            ['A','B','C','D'].every(k => typeof q.options[k] === 'string' && q.options[k].trim()) &&
+            ['A','B','C','D'].includes(String(q.ans).toUpperCase())
+        );
+        if (!valid) {
+            status.style.color = '#b91c1c';
+            status.textContent = 'تأكد أن كل سؤال يحتوي q وoptions (A وB وC وD) وans صحيحاً.';
+            return;
+        }
+
+        const key = 'custom_' + Date.now();
+        const model = {
+            name: name,
+            questions: questions.map((q, i) => ({
+                q: q.q,
+                options: {A:q.options.A, B:q.options.B, C:q.options.C, D:q.options.D},
+                ans: String(q.ans).toUpperCase()
+            }))
+        };
+        try {
+            const saved = JSON.parse(localStorage.getItem(CUSTOM_MODELS_STORAGE_KEY) || '{}');
+            saved[key] = model;
+            localStorage.setItem(CUSTOM_MODELS_STORAGE_KEY, JSON.stringify(saved));
+            modelsData[key] = model;
+            customModelKeys.push(key);
+            refreshModelSelectors();
+            document.getElementById('modelSelector').value = key;
+            switchModel(key);
+            status.style.color = '#047857';
+            status.textContent = `تم حفظ «${name}» وإضافته إلى قائمة النماذج بنجاح.`;
+            document.getElementById('newModelJson').value = '';
+            document.getElementById('newModelName').value = '';
+        } catch (e) {
+            status.style.color = '#b91c1c';
+            status.textContent = 'تعذر الحفظ في المتصفح؛ قد تكون مساحة التخزين ممتلئة أو غير متاحة.';
+        }
+    }
+
+    function deleteCurrentCustomModel() {
+        const key = document.getElementById('modelSelector').value;
+        if (!key || !key.startsWith('custom_')) {
+            document.getElementById('modelSaveStatus').style.color = '#b91c1c';
+            document.getElementById('modelSaveStatus').textContent = 'اختر نموذجاً إضافياً محفوظاً أولاً؛ النماذج الأصلية لا تُحذف.';
+            return;
+        }
+        if (!confirm(`هل تريد حذف النموذج «${modelsData[key].name}» من هذا المتصفح؟`)) return;
+        const saved = JSON.parse(localStorage.getItem(CUSTOM_MODELS_STORAGE_KEY) || '{}');
+        delete saved[key];
+        localStorage.setItem(CUSTOM_MODELS_STORAGE_KEY, JSON.stringify(saved));
+        delete modelsData[key];
+        customModelKeys = customModelKeys.filter(k => k !== key);
+        refreshModelSelectors();
+        switchModel(document.getElementById('modelSelector').value);
+        document.getElementById('modelSaveStatus').style.color = '#047857';
+        document.getElementById('modelSaveStatus').textContent = 'تم حذف النموذج المحفوظ.';
+    }
+
     window.onload = function() {
+        loadCustomModels();
         for (let i = 1; i <= 20; i++) {
             studentAnswersState[i] = '';
         }
@@ -379,6 +531,7 @@
     };
 
     function switchModel(modelKey) {
+        if (!modelsData[modelKey]) return;
         currentModelKey = modelKey;
         for (let i = 1; i <= 20; i++) {
             studentAnswersState[i] = '';
@@ -665,7 +818,7 @@
 
             document.getElementById('studentModelsGroup').style.display = 'block';
 
-            const firstKey = Object.keys(modelsData)[0];
+            const firstKey = document.getElementById('modelSelector').value || Object.keys(modelsData)[0];
             loadStudentSpecificModel(firstKey);
 
         } catch (error) {
