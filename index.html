@@ -126,7 +126,7 @@
         <input type="text" id="newModelName" placeholder="اسم النموذج، مثال: اختبار الفترة الثالثة - نموذج ز"
                style="width:100%;padding:11px;border:1px solid #fdba74;border-radius:8px;box-sizing:border-box;margin:7px 0;">
         <textarea id="newModelJson" rows="7" dir="ltr"
-          placeholder='ألصق مصفوفة JSON هنا: [{"q":"السؤال؟","options":{"A":"أ","B":"ب","C":"ج","D":"د"},"ans":"A"}, ...]'
+          placeholder='ألصق مصفوفة JSON هنا: [{"q":"السؤال؟","options":{"A":"صح","B":"خطأ"},"ans":"A"}, ...]'
           style="width:100%;padding:11px;border:1px solid #fdba74;border-radius:8px;box-sizing:border-box;font-family:monospace;font-size:13px;"></textarea>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
             <button type="button" class="submit-btn" style="flex:1;background:#c2410c;" onclick="saveNewModel()">💾 حفظ النموذج وإضافته للقائمة</button>
@@ -134,7 +134,7 @@
             <button type="button" class="clear-btn" style="background:#b91c1c;" onclick="deleteCurrentCustomModel()">🗑️ حذف النموذج المحفوظ المحدد</button>
         </div>
         <p style="font-size:.8rem;color:#7c2d12;margin-bottom:0;line-height:1.7;">
-          يجب أن تتكون المصفوفة من 20 سؤالاً. لكل سؤال: q نص السؤال، وoptions الخيارات A/B/C/D، وans مفتاح الإجابة الصحيح (A أو B أو C أو D).
+          يجب أن تتكون المصفوفة من 20 سؤالاً. لكل سؤال: q نص السؤال، وoptions إما A/B للصح والخطأ أو A/B/C/D للاختيار من متعدد، وans مفتاح الإجابة الصحيح.
           تحفظ النماذج في هذا المتصفح والجهاز، وتبقى بعد إغلاق الصفحة.
         </p>
         <div id="modelSaveStatus" style="font-size:.85rem;font-weight:bold;margin-top:8px;"></div>
@@ -462,11 +462,14 @@
             status.textContent = `المصفوفة يجب أن تحتوي على 20 سؤالاً بالضبط. العدد الحالي: ${Array.isArray(questions) ? questions.length : 0}.`;
             return;
         }
-        const valid = questions.every(q =>
-            q && typeof q.q === 'string' && q.options &&
-            ['A','B','C','D'].every(k => typeof q.options[k] === 'string' && q.options[k].trim()) &&
-            ['A','B','C','D'].includes(String(q.ans).toUpperCase())
-        );
+        const valid = questions.every(q => {
+            if (!q || typeof q.q !== 'string' || !q.options) return false;
+            const optionKeys = Object.keys(q.options).filter(k => ['A','B','C','D'].includes(k));
+            const hasTwoOptions = optionKeys.length === 2 && optionKeys.includes('A') && optionKeys.includes('B');
+            const hasFourOptions = ['A','B','C','D'].every(k => typeof q.options[k] === 'string' && q.options[k].trim());
+            const optionsAreValid = (hasTwoOptions || hasFourOptions) && optionKeys.every(k => typeof q.options[k] === 'string' && q.options[k].trim());
+            return optionsAreValid && optionKeys.includes(String(q.ans).toUpperCase());
+        });
         if (!valid) {
             status.style.color = '#b91c1c';
             status.textContent = 'تأكد أن كل سؤال يحتوي q وoptions (A وB وC وD) وans صحيحاً.';
@@ -476,9 +479,9 @@
         const key = 'custom_' + Date.now();
         const model = {
             name: name,
-            questions: questions.map((q, i) => ({
+            questions: questions.map(q => ({
                 q: q.q,
-                options: {A:q.options.A, B:q.options.B, C:q.options.C, D:q.options.D},
+                options: Object.fromEntries(Object.entries(q.options).filter(([k, v]) => ['A','B','C','D'].includes(k) && typeof v === 'string' && v.trim())),
                 ans: String(q.ans).toUpperCase()
             }))
         };
@@ -563,7 +566,8 @@
             let correctVal = currentQuestions[i-1].ans;
             
             let studentOptHtml = '';
-            keys.forEach(k => {
+            const questionKeys = Object.keys(currentQuestions[i-1].options).filter(k => keys.includes(k));
+            questionKeys.forEach(k => {
                 let activeClass = 'opt-btn';
                 if (currentVal === k) {
                     activeClass = (k === correctVal) ? 'opt-btn active-correct' : 'opt-btn active-wrong';
@@ -579,7 +583,7 @@
             `;
 
             let modelOptHtml = '';
-            keys.forEach(k => {
+            questionKeys.forEach(k => {
                 let activeClass = (correctVal === k) ? 'opt-btn model-btn active' : 'opt-btn model-btn';
                 modelOptHtml += `<button type="button" class="${activeClass}" disabled>${labels[k]}</button>`;
             });
